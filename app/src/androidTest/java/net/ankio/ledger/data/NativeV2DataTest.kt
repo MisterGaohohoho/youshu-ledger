@@ -145,6 +145,41 @@ class NativeV2DataTest {
         assertEquals(listOf(bill.copy(accountUid=null,accountEffect=0)), store.all())
     }
 
+    @Test fun batchCategoryDeletionKeepsBillsAccountsAndOtherDirectionAcrossReopen() {
+        val first = CustomCategory("批量分类一", Direction.EXPENSE)
+        val second = CustomCategory("批量分类二", Direction.EXPENSE)
+        val retained = CustomCategory("保留分类", Direction.EXPENSE)
+        val income = first.copy(direction = Direction.INCOME)
+        listOf(first, second, retained, income).forEach { assertTrue(store.addCategory(it)) }
+        store.saveAccount(LedgerAccount(name = "保留余额", amountCents = 100_000, kind = "cash"))
+        val bill = store.saveEdited(record().copy(bill = record().bill.copy(category = first.name)))
+        val accountsBefore = store.accounts()
+
+        assertEquals(2, store.deleteCategories(listOf(first, second, first)))
+        assertEquals(0, store.deleteCategories(listOf(first, second)))
+        assertEquals(setOf(retained, income), store.customCategories().toSet())
+        assertEquals(bill, store.get(bill.id))
+        assertEquals(accountsBefore, store.accounts())
+        store.close()
+        store = LedgerStore(context, databaseName)
+        assertEquals(setOf(retained, income), store.customCategories().toSet())
+        assertEquals(bill, store.get(bill.id))
+        assertEquals(accountsBefore, store.accounts())
+    }
+
+    @Test fun batchCategoryDeletionValidatesWholeSelectionAndRollsBackDatabaseFailures() {
+        val first = CustomCategory("先删除分类", Direction.EXPENSE)
+        val blocked = CustomCategory("受阻分类", Direction.EXPENSE)
+        listOf(first, blocked).forEach { store.addCategory(it) }
+        expectFailure { store.deleteCategories(emptyList()) }
+        expectFailure { store.deleteCategories(listOf(first, CustomCategory("", Direction.EXPENSE))) }
+        assertEquals(setOf(first, blocked), store.customCategories().toSet())
+        store.writableDatabase.execSQL("""CREATE TRIGGER reject_category_delete BEFORE DELETE ON custom_categories
+            WHEN OLD.name = '受阻分类' BEGIN SELECT RAISE(ABORT, 'Synthetic category failure'); END""")
+        expectFailure { store.deleteCategories(listOf(first, blocked)) }
+        assertEquals(setOf(first, blocked), store.customCategories().toSet())
+    }
+
     @Test fun versionTwoBackupRoundTripsEveryEntityAndRepeatedMergeKeepsLocalEdits() {
         val posted = store.saveEdited(record().copy(note = "备份备注"))
         val pending = (store.ingest(Capture(Source.IMAGE, "image", "合成不完整原文", instant + 180000),

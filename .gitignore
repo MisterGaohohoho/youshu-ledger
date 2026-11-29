@@ -42,3 +42,7 @@ ci-artifacts/
 
 # JVM crash dumps are disposable local diagnostics.
 hs_err_pid*.log
+
+# Local work notes, validation evidence and deliverables.
+/草稿/
+/成品/

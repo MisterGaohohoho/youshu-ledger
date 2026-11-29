@@ -1,0 +1,20 @@
+#sheet.category-manager-sheet #sheet-content{display:flex;flex-direction:column;overflow:hidden}
+.category-manager{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.category-manager form{flex:none}
+.category-manager form .sheet-actions{margin-top:12px}
+.category-manager-toolbar{display:flex;align-items:center;justify-content:space-between;flex:none;gap:12px;margin-top:16px;padding:4px 0 8px}
+.category-manager-toolbar>span{min-width:0;color:#77869a;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.category-manager-toolbar>button,.category-selection-summary>button{flex:none;min-height:44px;padding:8px 10px;border-radius:12px;font-size:14px;color:#268c76;background:#e6f3ee}
+.category-manager-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding:8px}
+.category-manager-row>span,.category-manager-choice>span{flex:1;min-width:0;overflow-wrap:anywhere;word-break:break-word;line-height:1.6}
+.category-manager-row>button{flex:none;min-height:44px;padding:8px 6px;color:#b44350;font-size:14px}
+.category-manager-choice{justify-content:flex-start;cursor:pointer;min-height:56px;padding:12px 2px}
+.category-manager-choice>input{flex:none;width:22px;height:22px;margin:0;accent-color:#279e80}
+.category-manager-choice:focus-within{outline:2px solid #279e80;outline-offset:-2px;border-radius:8px}
+.category-manager-empty{padding:20px 0;margin:0;color:#77869a;text-align:center;font-size:13px;line-height:1.7}
+.category-batch-actions{flex:none;border-top:1px solid #e2ebe7;padding-top:8px;margin-top:4px}
+.category-selection-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:14px;line-height:1.5}
+.category-selection-summary>span{min-width:0;overflow-wrap:anywhere}
+.category-delete-button{width:100%;min-height:48px;padding:12px;border-radius:20px;background:#c74754;color:#fff;font-size:14px}
+.category-delete-preview{margin:12px 0;padding-left:22px;font-size:14px;line-height:1.8;overflow-wrap:anywhere}
+.no-flex-gap .category-manager-choice>span{margin-left:12px}

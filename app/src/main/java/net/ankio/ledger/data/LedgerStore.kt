@@ -1342,10 +1342,24 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     @Synchronized fun deleteCategory(category: CustomCategory) {
-        category.validate()
-        // Past bills keep their original category text after removal from the picker.
-        writableDatabase.delete("custom_categories", "direction = ? AND name = ?",
-            arrayOf(category.direction.name, category.name))
+        deleteCategories(listOf(category))
+    }
+
+    @Synchronized fun deleteCategories(categories: List<CustomCategory>): Int {
+        require(categories.isNotEmpty()) { "请先选择分类" }
+        val selected = categories.distinct()
+        selected.forEach { it.validate() }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            // Removing picker choices must not rewrite historical bills or account postings.
+            val deleted = selected.sumOf { category ->
+                db.delete("custom_categories", "direction = ? AND name = ?",
+                    arrayOf(category.direction.name, category.name))
+            }
+            db.setTransactionSuccessful()
+            return deleted
+        } finally { db.endTransaction() }
     }
 
     @Synchronized
