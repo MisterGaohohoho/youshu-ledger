@@ -1,10 +1,11 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SPEC = importlib.util.spec_from_file_location('update_manifest', Path(__file__).parents[1]/'publish-update-manifest.py')
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -25,6 +26,18 @@ class UpdateManifestTest(unittest.TestCase):
         for metadata in [dict(self.metadata(), signed=False), dict(self.metadata(), package='other'),
                          dict(self.metadata(), version='../bad'), dict(self.metadata(), abi='x86_64')]:
             with self.assertRaises(AssertionError): MODULE.payload(metadata, 100, '', 1800000000)
+
+    def test_localized_app_notes_are_decoded_and_bound_to_the_published_version(self):
+        path = Mock()
+        path.suffix = '.json'
+        text = '本次更新\n\n快捷分类与拖动排序'
+        path.read_text.return_value = json.dumps(dict(versionName=self.metadata()['version'], notes=text), ensure_ascii=True)
+        notes = MODULE.read_notes(path, self.metadata()['version'])
+        self.assertEqual(MODULE.payload(self.metadata(), 100, notes, 1800000000)['notes'], text)
+        with self.assertRaises(AssertionError): MODULE.read_notes(path, '0.0.1')
+        for invalid in ['', [], '长' * 12001]:
+            path.read_text.return_value = json.dumps(dict(versionName=self.metadata()['version'], notes=invalid))
+            with self.assertRaises(AssertionError): MODULE.read_notes(path, self.metadata()['version'])
 
     def test_real_signature_round_trip_tampering_and_temporary_key_removal(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -699,6 +699,27 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure("分类删除失败，请重试").toString()
     }
 
+    @JavascriptInterface
+    fun reorderCategories(names:String,direction:String):String = try {
+        checkInput(names.length<=1_048_576,"分类选择过多，请分批操作")
+        val input=JSONArray(names)
+        checkInput(input.length() in 1..10_000,"分类顺序无效")
+        val categories=(0 until input.length()).map { index ->
+            val name=input.get(index)
+            checkInput(name is String,"分类名称无效")
+            categoryInput(name as String,direction)
+        }
+        app.store.reorderCategories(categories.first().direction,categories.map {it.name})
+        app.changed()
+        JSONObject().put("ok",true).toString()
+    } catch(error:InvalidInput) {
+        failure(error.message?:"分类顺序无效").toString()
+    } catch(error:IllegalStateException) {
+        failure(error.message?:"分类列表已变更，请重试").toString()
+    } catch(_:Exception) {
+        failure("排序保存失败，请重试").toString()
+    }
+
     private fun categoryInput(name: String, direction: String): CustomCategory {
         checkInput(name.length <= 40 && name.isNotBlank(), "分类名称需为 1 至 40 个字符")
         val parsed = when (direction) {

@@ -46,7 +46,7 @@ sealed class IngestResult {
 
 data class DeletedRecord(val id:Long,val expiresAt:Long,val batchId:String?=null,val count:Int=1)
 
-class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 18) {
+class LedgerStore(context: Context, private val name: String = "ledger.db", private val screenshots: ScreenshotStore = ScreenshotStore.get(context)) : SQLiteOpenHelper(context, name, null, 19) {
     internal val reimbursementContext: Context = context.applicationContext
     internal val reimbursementDirectory = java.io.File(context.filesDir, "reimbursement-originals/" + UUID.nameUUIDFromBytes(name.toByteArray()).toString())
     private fun imageOwner(id: Long) = "ledger:$name:$id"
@@ -97,7 +97,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<13)upgradeLegacy(db,oldVersion,13)
-        check(oldVersion in 1..17 && newVersion==18) { "Unsupported database migration $oldVersion → $newVersion" }
+        check(oldVersion in 1..18 && newVersion==19) { "Unsupported database migration $oldVersion → $newVersion" }
         AccountPostings.create(db)
         PlatformImportAccounts.create(db)
         AccountTransfers.createSchema(db)
@@ -105,6 +105,12 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         ImportBatches.create(db)
         val columns=db.rawQuery("PRAGMA table_info(records)",null).use { c -> buildSet { while(c.moveToNext())add(c.getString(1)) } }
         if("display_name" !in columns)db.execSQL("ALTER TABLE records ADD COLUMN display_name TEXT")
+        val categoryColumns=db.rawQuery("PRAGMA table_info(custom_categories)",null).use { c -> buildSet { while(c.moveToNext())add(c.getString(1)) } }
+        if("sort_order" !in categoryColumns) {
+            db.execSQL("ALTER TABLE custom_categories ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+            // Preserve the exact creation order used before manual sorting was introduced.
+            db.execSQL("UPDATE custom_categories SET sort_order=rowid")
+        }
     }
 
     private fun createBatchDeletionSchema(db:SQLiteDatabase) {
@@ -311,7 +317,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             name TEXT NOT NULL, description TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount >= 0),
             kind TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('ASSET', 'LIABILITY')))""")
         db.execSQL("""CREATE TABLE custom_categories (
-            name TEXT NOT NULL, direction TEXT NOT NULL CHECK(direction IN ('EXPENSE', 'INCOME')),
+            name TEXT NOT NULL, direction TEXT NOT NULL CHECK(direction IN ('EXPENSE', 'INCOME')), sort_order INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(direction, name))""")
     }
 
@@ -668,6 +674,18 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
         return updateResultText(id,uid) { current ->
             check(current.note==expectedNote) { "备注已在其他位置修改，请取消后重新打开" }
             ContentValues().apply { put("note",note.trim()) }
+        }
+    }
+
+    /** Category selection changes only this field, preserving identity and account postings. */
+    @Synchronized fun setRecordCategory(id:Long,uid:String,category:String,expectedCategory:String):LedgerRecord {
+        require(category.isNotBlank() && category.length<=40 && category==category.trim()) { "分类名称无效" }
+        return updateResultText(id,uid) { current ->
+            check(current.bill.category==expectedCategory) { "分类已在其他位置修改，请返回后重新选择" }
+            val direction=requireNotNull(current.bill.direction) { "账单收支类型无效" }
+            require(category==current.bill.category || category in BillCategories.names(direction) ||
+                customCategories().any { it.direction==direction && it.name==category }) { "分类已不存在，请返回后重新选择" }
+            ContentValues().apply { put("category",category) }
         }
     }
 
@@ -1329,7 +1347,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     }
 
     fun customCategories(): List<CustomCategory> = readableDatabase.query("custom_categories", null,
-        null, null, null, null, "direction ASC, rowid ASC").use { cursor -> buildList {
+        null, null, null, null, "direction ASC, sort_order ASC, rowid ASC").use { cursor -> buildList {
         while (cursor.moveToNext()) add(CustomCategory(cursor.getString(cursor.getColumnIndexOrThrow("name")),
             Direction.valueOf(cursor.getString(cursor.getColumnIndexOrThrow("direction")))))
     } }
@@ -1337,8 +1355,28 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
     @Synchronized
     fun addCategory(category: CustomCategory): Boolean {
         category.validate()
-        return writableDatabase.insertWithOnConflict("custom_categories", null, categoryValues(category),
-            SQLiteDatabase.CONFLICT_IGNORE) != -1L
+        return insertCategory(writableDatabase,category)
+    }
+
+    private fun insertCategory(db:SQLiteDatabase,category:CustomCategory):Boolean {
+        val next=db.rawQuery("SELECT COALESCE(MAX(sort_order),-1) FROM custom_categories WHERE direction=?",arrayOf(category.direction.name))
+            .use { it.moveToFirst();Math.addExact(it.getLong(0),1L) }
+        return db.insertWithOnConflict("custom_categories",null,categoryValues(category).apply {put("sort_order",next)},SQLiteDatabase.CONFLICT_IGNORE)!=-1L
+    }
+
+    @Synchronized fun reorderCategories(direction:Direction,names:List<String>) {
+        require(names.isNotEmpty() && names.size<=10_000 && names.distinct().size==names.size) { "分类顺序无效" }
+        names.forEach { CustomCategory(it,direction).validate() }
+        val db=writableDatabase;db.beginTransaction()
+        try {
+            val existing=customCategories().filter { it.direction==direction }.map { it.name }
+            check(existing.size==names.size && existing.toSet()==names.toSet()) { "分类列表已变更，请重试" }
+            names.forEachIndexed { index,name ->
+                check(db.update("custom_categories",ContentValues().apply {put("sort_order",index)},
+                    "direction=? AND name=?",arrayOf(direction.name,name))==1) { "分类列表已变更，请重试" }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     @Synchronized fun deleteCategory(category: CustomCategory) {
@@ -1411,7 +1449,7 @@ class LedgerStore(context: Context, private val name: String = "ledger.db", priv
             deltas.forEach { (uid,delta)->AccountPostings.adjust(db,uid,delta) }
             categories.forEach { category ->
                 category.validate()
-                db.insertWithOnConflict("custom_categories", null, categoryValues(category), SQLiteDatabase.CONFLICT_IGNORE)
+                insertCategory(db,category)
             }
             ReimbursementStore.validateStoredRelationships(db)
             db.setTransactionSuccessful()

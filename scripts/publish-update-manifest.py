@@ -34,6 +34,16 @@ def openssl(*args):
     return result.stdout
 
 
+def read_notes(path, version):
+    text = path.read_text(encoding='utf-8')
+    if path.suffix.lower() == '.json':
+        localized = json.loads(text)
+        assert localized['versionName'] == version, 'App update notes must match the APK version'
+        text = localized['notes']
+    assert isinstance(text, str) and 0 < len(text.strip()) <= 12000, 'App update notes are empty or too long'
+    return text.strip()
+
+
 def payload(metadata, size, notes, now):
     version = metadata['version']
     assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', version)
@@ -105,7 +115,7 @@ def main():
             apk = args.release_dir/metadata['filename']
             assert hashlib.sha256(apk.read_bytes()).hexdigest() == metadata['sha256']
             assert (args.release_dir/'Youshu-Ledger-source.zip').is_file()
-            value = payload(metadata, apk.stat().st_size, args.notes.read_text(encoding='utf-8'), now)
+            value = payload(metadata, apk.stat().st_size, read_notes(args.notes, metadata['version']), now)
             if previous:
                 assert value['versionCode'] > previous['versionCode'] or all(value[k] == previous[k] for k in ['versionCode','versionName','sha256','bytes','apkPath','sourcePath']), 'Refusing a downgrade or replacement of a published version'
         envelope = sign(value, directory)

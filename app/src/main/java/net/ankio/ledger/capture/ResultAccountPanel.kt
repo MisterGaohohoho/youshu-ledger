@@ -96,6 +96,10 @@ internal class ResultColors(private val context:Context) {
     val mint=primary
     val control=if(dark)0xff38524b.toInt() else 0xffdcefea.toInt()
     val error=if(dark)0xffffb4ab.toInt() else 0xffa82424.toInt()
+    val field=if(dark)0xff2c3632.toInt() else 0xfff2f6f5.toInt()
+    val line=if(dark)0xff3c4841.toInt() else 0xffe8ece9.toInt()
+    val accentInk=if(dark)0xff72ddb9.toInt() else 0xff25876d.toInt()
+    val accentSurface=if(dark)0xff30483d.toInt() else 0xffe8f5ef.toInt()
     fun dp(value:Int)=(value*context.resources.displayMetrics.density).toInt()
     fun background(color:Int,radius:Int)=GradientDrawable().apply {setColor(color);cornerRadius=dp(radius).toFloat()}
     fun text(value:String,size:Int,bold:Boolean=false)=TextView(context).apply {
@@ -162,11 +166,13 @@ internal class ResultColors(private val context:Context) {
         override fun setAlpha(a:Int){pen.alpha=a};override fun setColorFilter(f:android.graphics.ColorFilter?){pen.colorFilter=f};@Deprecated("Deprecated")override fun getOpacity()=PixelFormat.TRANSLUCENT
     }
     }
-    fun symbol(kind:String):Drawable=object:Drawable() {
-        private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=if(kind=="check")primary else secondary;style=Paint.Style.STROKE;strokeWidth=1.8f;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND}
+    fun symbol(kind:String,tint:Int=if(kind=="check")primary else secondary):Drawable=object:Drawable() {
+        private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=tint;style=Paint.Style.STROKE;strokeWidth=1.8f;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND}
         override fun draw(canvas:Canvas) {
             canvas.save();canvas.translate(bounds.left.toFloat(),bounds.top.toFloat());canvas.scale(bounds.width()/20f,bounds.height()/20f)
             when(kind) {
+                "tag"->{canvas.drawPath(android.graphics.Path().apply {moveTo(3f,3f);lineTo(10f,3f);lineTo(18f,11f);lineTo(11f,18f);lineTo(3f,10f);close()},pen);canvas.drawCircle(6.5f,6.5f,1f,pen)}
+                "search"->{canvas.drawCircle(8.5f,8.5f,5.5f,pen);canvas.drawLine(12.5f,12.5f,17f,17f,pen)}
                 "check"->{canvas.drawLine(4f,10f,8f,14f,pen);canvas.drawLine(8f,14f,16f,6f,pen)}
                 "edit"->{
                     canvas.drawPath(android.graphics.Path().apply {moveTo(4f,13f);lineTo(13f,4f);lineTo(16f,7f);lineTo(7f,16f);lineTo(3f,17f);close()},pen)

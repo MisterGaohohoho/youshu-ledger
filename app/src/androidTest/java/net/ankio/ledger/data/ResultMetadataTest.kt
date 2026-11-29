@@ -51,6 +51,39 @@ class ResultMetadataTest {
         assertNull(reset.displayName);assertEquals(original.bill.merchant,reset.merchantName)
     }
 
+    @Test fun quickCategoryUpdatesPreserveConcurrentMetadataAndFinancialIdentity()=withStore {store,_,_ ->
+        val choice=CustomCategory("伙食餐饮/一日三餐",Direction.EXPENSE);store.addCategory(choice)
+        val account=store.saveAccount(LedgerAccount(name="分类测试钱包",kind="cash",amountCents=10000))
+        val original=store.saveEdited(bill(),account.uid,true)
+        store.setRecordDisplayName(original.id,original.uid,"已修改名称",original.merchantName)
+        val latest=store.setRecordNote(original.id,original.uid,"并发填写的备注","")
+        val balances=store.accounts();val history=store.captureHistory(original.id)
+        val selected=store.setRecordCategory(original.id,original.uid,choice.name,original.bill.category)
+        assertEquals(latest.copy(bill=latest.bill.copy(category=choice.name)),selected)
+        assertEquals(balances,store.accounts());assertEquals(history,store.captureHistory(original.id))
+        assertEquals(original.identities,selected.identities);assertEquals(original.capture,selected.capture)
+        val rows=LedgerReadView(store).records("all",choice.name).getJSONArray("records")
+        assertEquals(1,rows.length());assertEquals(choice.name,rows.getJSONObject(0).getString("category"))
+        assertTrue(runCatching {store.setRecordCategory(original.id,original.uid,"交通",original.bill.category)}.isFailure)
+        assertTrue(runCatching {store.setRecordCategory(original.id,UUID.randomUUID().toString(),"交通",choice.name)}.isFailure)
+        assertTrue(runCatching {store.setRecordCategory(original.id,original.uid,"工资",choice.name)}.isFailure)
+        store.deleteCategory(choice)
+        val changed=store.setRecordCategory(original.id,original.uid,"交通",choice.name)
+        assertTrue(runCatching {store.setRecordCategory(original.id,original.uid,choice.name,"交通")}.isFailure)
+        assertTrue(store.softDelete(original.id))
+        assertTrue(runCatching {store.setRecordCategory(original.id,original.uid,"餐饮","交通")}.isFailure)
+        assertTrue(store.undoDelete(original.id));assertEquals(changed,store.get(original.id))
+    }
+
+    @Test fun incomeCategoryChoicesUseTheirOwnDirection()=withStore {store,_,_ ->
+        val income=CustomCategory("合成收入类别",Direction.INCOME);store.addCategory(income)
+        val original=bill();val record=store.saveEdited(original.copy(bill=original.bill.copy(direction=Direction.INCOME,category="其他收入")))
+        assertTrue(runCatching {store.setRecordCategory(record.id,record.uid,"餐饮","其他收入")}.isFailure)
+        val chosen=store.setRecordCategory(record.id,record.uid,income.name,"其他收入")
+        assertEquals(income.name,chosen.bill.category)
+        assertEquals("工资",store.setRecordCategory(record.id,record.uid,"工资",income.name).bill.category)
+    }
+
     @Test fun aliasesSurviveAutomaticIdentityCompletionDuplicatesAndRefunds()=withStore {store,_,_ ->
         val originalBill=bill().bill.copy(transactionId=null,occurredAt=at+15_000,timeExplicit=false,reason="已识别即时支付成功页；页面未显示交易时间，使用本机捕获时间")
         val original=(store.ingest(Capture(Source.OCR,PaymentApps.WECHAT,"支付成功",at+15_000),originalBill) as IngestResult.Saved).record
@@ -131,7 +164,7 @@ class ResultMetadataTest {
             } finally {db.endTransaction()}
         }
         LedgerStore(context,name).use {upgraded ->
-            assertEquals(18,upgraded.readableDatabase.version);assertEquals(original,upgraded.get(original.id))
+            assertEquals(19,upgraded.readableDatabase.version);assertEquals(original,upgraded.get(original.id))
             assertEquals(history,upgraded.captureHistory(original.id))
             assertEquals("迁移后别名",upgraded.setRecordDisplayName(original.id,original.uid,"迁移后别名",original.merchantName).merchantName)
         }

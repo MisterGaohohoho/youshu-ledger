@@ -29,6 +29,7 @@ class RecognitionBanner(private val service:Context) {
     private var hide:Runnable?=null
     private val live=RecognitionLiveUpdate(service)
     private val accountPanel=ResultAccountPanel(service)
+    private val categoryPanel=ResultCategoryPanel(service)
     private val textEditor=ResultTextEditor(service)
     private var resultIdentity:Pair<Long,String>?=null
     private var resultDeadline=0L
@@ -39,7 +40,7 @@ class RecognitionBanner(private val service:Context) {
     @Volatile private var lastFailure=""
     @Volatile private var delivery="not_shown"
     internal val attached get()=view?.isAttachedToWindow==true
-    fun diagnostics()=JSONObject().put("delivery",delivery).put("windowType",lastWindowType).put("lastFailure",lastFailure).put("attached",attached).put("accountPanelOpen",accountPanel.showing).put("editing",textEditor.field?.name?:"").put("liveUpdate",live.diagnostics())
+    fun diagnostics()=JSONObject().put("delivery",delivery).put("windowType",lastWindowType).put("lastFailure",lastFailure).put("attached",attached).put("accountPanelOpen",accountPanel.showing).put("categoryPanelOpen",categoryPanel.showing).put("editing",textEditor.field?.name?:"").put("liveUpdate",live.diagnostics())
     fun show(message:String,loading:Boolean=false,onRepair:(()->Unit)?=null,recordId:Long?=null) {
         val token=generation.incrementAndGet()
         handler.post {
@@ -96,7 +97,7 @@ class RecognitionBanner(private val service:Context) {
         return service.ledger.store.get(id)?.takeIf {it.uid==uid && it.state==RecordState.POSTED}
     }
     private fun scheduleResultExpiry(token:Int,duration:Long=5_000) {
-        if(textEditor.showing || accountPanel.showing) {pauseResultExpiry();return}
+        if(textEditor.showing || accountPanel.showing || categoryPanel.showing) {pauseResultExpiry();return}
         hide?.let(handler::removeCallbacks)
         resultDeadline=SystemClock.elapsedRealtime()+duration
         hide=Runnable {if(generation.get()==token)removeNow()}.also {handler.postDelayed(it,duration)}
@@ -108,6 +109,7 @@ class RecognitionBanner(private val service:Context) {
         when {
             // IME touches can also be reported as outside touches on accessibility windows.
             textEditor.showing -> {if(hideKeyboard)textEditor.hideKeyboard()}
+            categoryPanel.showing -> if(categoryPanel.keyboardVisible) {if(hideKeyboard)categoryPanel.hideKeyboard()} else categoryPanel.close()
             accountPanel.showing -> accountPanel.close()
             else -> removeNow()
         }
@@ -145,7 +147,7 @@ class RecognitionBanner(private val service:Context) {
                 val handled=super.dispatchTouchEvent(event)
                 if(event.actionMasked==android.view.MotionEvent.ACTION_UP || event.actionMasked==android.view.MotionEvent.ACTION_CANCEL) {
                     val resume=touchingCard;touchingCard=false
-                    if(resume && generation.get()==token && view===this && !accountPanel.showing && !textEditor.showing)scheduleResultExpiry(token)
+                    if(resume && generation.get()==token && view===this && !accountPanel.showing && !textEditor.showing && !categoryPanel.showing)scheduleResultExpiry(token)
                 }
                 return handled
             }
@@ -192,15 +194,15 @@ class RecognitionBanner(private val service:Context) {
             orientation=LinearLayout.VERTICAL;setPadding(colors.dp(12),colors.dp(8),colors.dp(12),colors.dp(8))
             accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        val stacked=service.resources.configuration.fontScale>=1.3f || service.resources.configuration.screenWidthDp<320
+        val stacked=service.resources.configuration.fontScale>=1.3f || service.resources.configuration.screenWidthDp<=320
         val actions=LinearLayout(service).apply {gravity=Gravity.CENTER_VERTICAL;tag="result-actions";orientation=if(stacked)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL}
         val name=record.accountUid?.let {uid ->service.ledger.store.accounts().firstOrNull {it.uid==uid}?.name}?:"未关联账户"
         fun current()=generation.get()==token && cardView===card && view?.isAttachedToWindow==true
         card.addView(colors.text((if(record.bill.direction==net.ankio.ledger.core.Direction.EXPENSE) "− ¥ " else "+ ¥ ")+Money.display(record.bill.amountCents?:0),30,true).apply { gravity=Gravity.CENTER; setTextColor(colors.ink); includeFontPadding=true;tag="result-amount";minimumHeight=colors.dp(40) },LinearLayout.LayoutParams(-1,-2))
         val merchant=LinearLayout(service).apply {
-            gravity=Gravity.CENTER;setPadding(colors.dp(8),colors.dp(4),colors.dp(8),colors.dp(4));minimumHeight=colors.dp(52);tag="result-merchant"
+            gravity=Gravity.CENTER;setPadding(colors.dp(8),colors.dp(4),colors.dp(8),colors.dp(4));minimumHeight=colors.dp(48);tag="result-merchant"
             isFocusable=true;isClickable=true;background=colors.ripple()
-            contentDescription="修改显示名称，${record.merchantName}，分类${record.bill.category}"
+            contentDescription="修改显示名称，${record.merchantName}"
             setOnClickListener {if(current())showTextEditor(record.id,record.uid,ResultTextEditor.Field.NAME)}
         }
         val merchantIcon=android.widget.ImageView(service).apply {setImageDrawable(colors.pictogram("merchant"));scaleType=android.widget.ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
@@ -209,19 +211,42 @@ class RecognitionBanner(private val service:Context) {
         val labelWidth=(service.resources.displayMetrics.widthPixels-colors.dp(32)).coerceAtMost(colors.dp(344))-colors.dp(98)
         val labels=LinearLayout(service).apply {orientation=LinearLayout.VERTICAL;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
         labels.addView(colors.text(record.merchantName,14,true).apply {tag="result-merchant-name";maxLines=1;maxWidth=labelWidth;ellipsize=android.text.TextUtils.TruncateAt.END})
-        labels.addView(colors.text(record.bill.category,12).apply {tag="result-category";setTextColor(colors.secondary);maxLines=1;maxWidth=labelWidth;ellipsize=android.text.TextUtils.TruncateAt.END})
         merchant.addView(labels,LinearLayout.LayoutParams(-2,-2).apply {leftMargin=colors.dp(8)})
         merchant.addView(View(service).apply {background=colors.symbol("edit");importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(colors.dp(18),colors.dp(18)).apply {leftMargin=colors.dp(8)})
         card.addView(merchant,LinearLayout.LayoutParams(-1,-2))
-        card.addView(colors.action(if(record.note.isBlank())"添加备注" else record.note.replace('\n',' ')).apply {
-            tag="result-note";textSize=14f;gravity=Gravity.START or Gravity.CENTER_VERTICAL;setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.END
-            setTextColor(if(record.note.isBlank())colors.secondary else colors.ink)
-            background=colors.ripple(colors.background(if(colors.dark)0xff2c3632.toInt() else 0xfff0f5f4.toInt(),12))
-            compoundDrawablePadding=colors.dp(8)
-            setCompoundDrawables(colors.symbol("note").apply {setBounds(0,0,colors.dp(18),colors.dp(18))},null,colors.symbol("next").apply {setBounds(0,0,colors.dp(12),colors.dp(12))},null)
-            contentDescription=if(record.note.isBlank())"添加备注" else "编辑备注，${record.note}"
-            setOnClickListener {if(current())showTextEditor(record.id,record.uid,ResultTextEditor.Field.NOTE)}
-        },LinearLayout.LayoutParams(-1,-2).apply {topMargin=colors.dp(4);bottomMargin=colors.dp(8)})
+        val quick=LinearLayout(service).apply {tag="result-quick-actions";orientation=if(stacked)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL}
+        fun quickAction(category:Boolean):View {
+            val ink=if(category)colors.accentInk else colors.ink
+            val button=LinearLayout(service).apply {
+                tag=if(category)"result-category-trigger" else "result-note"
+                gravity=Gravity.CENTER_VERTICAL;minimumHeight=colors.dp(58)
+                setPadding(colors.dp(10),colors.dp(8),colors.dp(10),colors.dp(8))
+                isFocusable=true;isClickable=true
+                background=colors.ripple(colors.background(if(category)colors.accentSurface else colors.field,14))
+                setOnClickListener {if(current()) {
+                    if(category)showCategoryPanel(record.id,record.uid)
+                    else showTextEditor(record.id,record.uid,ResultTextEditor.Field.NOTE)
+                }}
+            }
+            button.addView(View(service).apply {background=colors.symbol(if(category)"tag" else "note",ink);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},
+                LinearLayout.LayoutParams(colors.dp(17),colors.dp(17)).apply {rightMargin=colors.dp(7)})
+            val copy=LinearLayout(service).apply {orientation=LinearLayout.VERTICAL;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
+            copy.addView(colors.text(if(category)"分类" else "备注",11).apply {
+                if(category)tag="result-category-label"
+                setTextColor(if(category)colors.accentInk else colors.secondary);setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.END;includeFontPadding=false
+            },LinearLayout.LayoutParams(-1,-2))
+            copy.addView(colors.text("",14).apply {
+                tag=if(category)"result-category" else "result-note-value";setTextColor(ink)
+                maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;includeFontPadding=false
+            },LinearLayout.LayoutParams(-1,-2).apply {topMargin=colors.dp(2)})
+            button.addView(copy,LinearLayout.LayoutParams(0,-2,1f))
+            button.addView(View(service).apply {background=colors.symbol(if(category)"chevron" else "next",ink);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},
+                LinearLayout.LayoutParams(colors.dp(12),colors.dp(12)).apply {leftMargin=colors.dp(6)})
+            return button
+        }
+        quick.addView(quickAction(true),if(stacked)LinearLayout.LayoutParams(-1,-2) else LinearLayout.LayoutParams(0,-2,1f).apply {rightMargin=colors.dp(8)})
+        quick.addView(quickAction(false),if(stacked)LinearLayout.LayoutParams(-1,-2).apply {topMargin=colors.dp(8)} else LinearLayout.LayoutParams(0,-2,1f))
+        card.addView(quick,LinearLayout.LayoutParams(-1,-2).apply {topMargin=colors.dp(4);bottomMargin=colors.dp(8)})
         card.addView(View(service).apply {tag="result-divider";setBackgroundColor(if(colors.dark)0xff3e4a45.toInt() else 0xffe5ece9.toInt())},LinearLayout.LayoutParams(-1,colors.dp(1)).apply {bottomMargin=colors.dp(4)})
         val accountButton=colors.action(name).apply {
             gravity=Gravity.START or Gravity.CENTER_VERTICAL;textSize=13f;setSingleLine();ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
@@ -261,11 +286,13 @@ class RecognitionBanner(private val service:Context) {
         card.addView(actions,LinearLayout.LayoutParams(-1,-2))
         card.addView(error)
         card.addView(LinearLayout(service).apply { tag="account-menu-host" },LinearLayout.LayoutParams(-1,-2))
+        card.addView(LinearLayout(service).apply {tag="category-menu-host";orientation=LinearLayout.VERTICAL;visibility=View.GONE},LinearLayout.LayoutParams(-1,-2))
         card.addView(LinearLayout(service).apply {tag="result-editor-host";orientation=LinearLayout.VERTICAL;visibility=View.GONE},LinearLayout.LayoutParams(-1,-2).apply {topMargin=colors.dp(12)})
+        refreshResultText(card,record)
         return card
     }
     private fun showTextEditor(id:Long,uid:String,field:ResultTextEditor.Field) {
-        if(textEditor.showing)return
+        if(textEditor.showing || categoryPanel.showing)return
         val record=currentResult(id,uid)?:return
         val card=cardView?:return
         val token=generation.get()
@@ -297,24 +324,60 @@ class RecognitionBanner(private val service:Context) {
     }
     private fun setTextEditing(card:LinearLayout,field:ResultTextEditor.Field?) {
         card.accessibilityLiveRegion=if(field==null)View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
-        for(tag in listOf("result-note","result-actions","result-divider"))card.findViewWithTag<View>(tag)?.visibility=if(field==null)View.VISIBLE else View.GONE
+        for(tag in listOf("result-quick-actions","result-actions","result-divider"))card.findViewWithTag<View>(tag)?.visibility=if(field==null)View.VISIBLE else View.GONE
         card.findViewWithTag<View>("result-merchant")?.apply {visibility=if(field==ResultTextEditor.Field.NAME)View.GONE else View.VISIBLE;isEnabled=field==null}
         card.findViewWithTag<View>("result-error")?.visibility=View.GONE
     }
     private fun refreshResultText(card:LinearLayout,record:LedgerRecord) {
         card.findViewWithTag<TextView>("result-merchant-name")?.text=record.merchantName
-        card.findViewWithTag<TextView>("result-category")?.text=record.bill.category
-        card.findViewWithTag<View>("result-merchant")?.contentDescription="修改显示名称，${record.merchantName}，分类${record.bill.category}"
-        card.findViewWithTag<TextView>("result-note")?.apply {
+        val parts=record.bill.category.split(Regex("\\s*[/／]\\s*")).filter {it.isNotBlank()}
+        card.findViewWithTag<TextView>("result-category")?.text=parts.lastOrNull()?:record.bill.category
+        card.findViewWithTag<TextView>("result-category-label")?.text=if(parts.size>1)"分类 · ${parts.dropLast(1).joinToString("/")}" else "分类"
+        card.findViewWithTag<View>("result-category-trigger")?.contentDescription="分类，${record.bill.category}，点击更换"
+        card.findViewWithTag<View>("result-merchant")?.contentDescription="修改显示名称，${record.merchantName}"
+        card.findViewWithTag<View>("result-note")?.contentDescription=if(record.note.isBlank())"添加备注" else "编辑备注，${record.note}"
+        card.findViewWithTag<TextView>("result-note-value")?.apply {
             text=if(record.note.isBlank())"添加备注" else record.note.replace('\n',' ')
             contentDescription=if(record.note.isBlank())"添加备注" else "编辑备注，${record.note}"
             setTextColor(if(record.note.isBlank())ResultColors(service).secondary else ResultColors(service).ink)
         }
     }
+    fun showCategoryPanel(id:Long,uid:String):Boolean {
+        if(Looper.myLooper()!=Looper.getMainLooper() || textEditor.showing || categoryPanel.showing)return false
+        val record=currentResult(id,uid)?:return false
+        val direction=record.bill.direction?:return false
+        val card=cardView?:return false
+        val token=generation.get()
+        accountPanel.close(false)
+        val opened=categoryPanel.show(direction,service.ledger.store.customCategories().filter {it.direction==direction}.map {it.name},record.bill.category,card,choose={value->
+            if(generation.get()!=token || cardView!==card || currentResult(id,uid)==null) {
+                if(generation.get()==token)removeNow()
+                "此账单提示已结束，请重新打开账单"
+            } else runCatching {
+                service.ledger.store.setRecordCategory(id,uid,value,record.bill.category)
+                service.ledger.changed()
+            }.exceptionOrNull()?.let {it.message?:"保存失败，请重试"}
+        },closed={
+            if(generation.get()==token && cardView===card) {
+                val latest=currentResult(id,uid)
+                if(latest==null)removeNow() else {
+                    refreshResultText(card,latest);setTextEditing(card,null)
+                    view?.requestFocus();scheduleResultExpiry(token)
+                }
+            }
+        })
+        if(opened) {
+            pauseResultExpiry();card.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_NONE
+            for(tag in listOf("result-quick-actions","result-actions","result-divider","result-error"))card.findViewWithTag<View>(tag)?.visibility=View.GONE
+            card.findViewWithTag<View>("result-merchant")?.isEnabled=false
+            card.requestLayout()
+        } else scheduleResultExpiry(token)
+        return opened
+    }
     /** Main-thread only: selection keeps the successful result's identity and expiry. */
     fun showAccountPanel(id:Long,uid:String):Boolean {
         if(Looper.myLooper()!=Looper.getMainLooper())return false
-        if(textEditor.showing)return false
+        if(textEditor.showing || categoryPanel.showing)return false
         val record=currentResult(id,uid)?:return false
         if(accountPanel.showing)return false
         val token=generation.get()
@@ -385,7 +448,7 @@ class RecognitionBanner(private val service:Context) {
         "权限" in message -> "权限不足，请检查设置"
         else -> message.replace("\n"," ").take(19)+"…"
     }
-    private fun clearOverlay() { hide?.let(handler::removeCallbacks);hide=null;textEditor.close(false);accountPanel.close(false);view?.let { it.animate().cancel();try { windows.removeViewImmediate(it) } catch(_:Exception) {} };view=null;cardView=null }
+    private fun clearOverlay() { hide?.let(handler::removeCallbacks);hide=null;textEditor.close(false);accountPanel.close(false);categoryPanel.close(false);view?.let { it.animate().cancel();try { windows.removeViewImmediate(it) } catch(_:Exception) {} };view=null;cardView=null }
     fun removeNow() { generation.incrementAndGet();clearOverlay();live.cancel();nativeDelivery=false;resultIdentity=null;resultDeadline=0 }
     fun close() { val token=generation.incrementAndGet();handler.post { if(generation.get()==token)removeNow() } }
 }

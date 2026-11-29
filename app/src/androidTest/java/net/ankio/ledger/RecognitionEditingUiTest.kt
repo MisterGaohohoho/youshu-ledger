@@ -26,6 +26,7 @@ import net.ankio.ledger.capture.ScreenCaptureService
 import net.ankio.ledger.capture.captureServiceComponent
 import net.ankio.ledger.core.*
 import net.ankio.ledger.data.LedgerAccount
+import net.ankio.ledger.data.CustomCategory
 import net.ankio.ledger.data.LedgerRecord
 import net.ankio.ledger.ui.MainActivity
 import org.junit.Assert.*
@@ -149,13 +150,111 @@ class RecognitionEditingUiTest {
         assertEquals("500 / 500",control<TextView>(banner,"result-note-count").text.toString())
         click(banner,"result-editor-save");assertEquals(500,app.store.get(record.id)!!.note.length)
         click(banner,"result-note");fill(banner,"");click(banner,"result-editor-save")
-        assertEquals("",app.store.get(record.id)!!.note);assertEquals("添加备注",control<TextView>(banner,"result-note").text.toString())
+        assertEquals("",app.store.get(record.id)!!.note);assertEquals("添加备注",control<TextView>(banner,"result-note-value").text.toString())
         assertEquals(record.accountEffect,app.store.get(record.id)!!.accountEffect)
         click(banner,"result-reimbursement");assertTrue(app.store.get(record.id)!!.requiresReimbursement)
         click(banner,"result-account");assertTrue(banner.diagnostics().getBoolean("accountPanelOpen"))
         click(banner,"result-merchant");assertFalse(banner.diagnostics().getBoolean("accountPanelOpen"));assertTrue(editing(banner))
         click(banner,"result-editor-cancel")
         await(7_000) {!banner.diagnostics().getBoolean("attached")}
+    }
+
+    @Test fun quickCategoriesSearchSaveRetryAndRejectRetiredOrDeletedResults()=withResult {banner,record,automation ->
+        val first=CustomCategory("合成伙食/一日三餐",Direction.EXPENSE)
+        val second=CustomCategory("合成伙食/水果",Direction.EXPENSE)
+        val income=CustomCategory("合成收入独有分类",Direction.INCOME)
+        listOf(first,second,income).forEach {app.store.addCategory(it)}
+        val order=app.store.customCategories().filter {it.direction==Direction.EXPENSE}.map {it.name}.filter {it!=first.name && it!=second.name}+listOf(second.name,first.name)
+        app.store.reorderCategories(Direction.EXPENSE,order)
+        val before=app.store.setRecordNote(record.id,record.uid,"保留已有备注",record.note)
+        val balances=app.store.accounts()
+        try {
+            capture(automation,"result-quick-category-default.png")
+            click(banner,"result-category-trigger")
+            assertTrue(banner.diagnostics().getBoolean("categoryPanelOpen"))
+            assertEquals(View.GONE,control<View>(banner,"result-quick-actions").visibility)
+            assertEquals(View.GONE,control<View>(banner,"result-actions").visibility)
+            assertNull(root(banner).findViewWithTag<View>("category-option:${income.name}"))
+            instrument.runOnMainSync {control<EditText>(banner,"result-category-search").setText("合成伙食")}
+            instrument.waitForIdleSync()
+            assertTrue(control<View>(banner,"category-option:${second.name}").top<control<View>(banner,"category-option:${first.name}").top)
+            assertEquals(Long.MAX_VALUE,RecognitionBanner::class.java.getDeclaredField("resultDeadline").apply {isAccessible=true}.getLong(banner))
+            SystemClock.sleep(5_250)
+            assertTrue(banner.diagnostics().getBoolean("attached"))
+            instrument.runOnMainSync {control<EditText>(banner,"result-category-search").setText("没有这项分类")}
+            assertNotNull(root(banner).findViewWithTag<View>("result-category-empty"))
+            instrument.runOnMainSync {control<EditText>(banner,"result-category-search").setText("")}
+            capture(automation,"result-quick-category-expanded.png")
+            click(banner,"category-option:${first.name}")
+            assertFalse(banner.diagnostics().getBoolean("categoryPanelOpen"))
+            assertEquals(before.copy(bill=before.bill.copy(category=first.name)),app.store.get(record.id))
+            assertEquals(balances,app.store.accounts())
+            assertEquals("一日三餐",control<TextView>(banner,"result-category").text.toString())
+            assertEquals("分类 · 合成伙食",control<TextView>(banner,"result-category-label").text.toString())
+            assertEquals("保留已有备注",control<TextView>(banner,"result-note-value").text.toString())
+            capture(automation,"result-quick-category-selected.png")
+            click(banner,"result-category-trigger");click(banner,"result-category-back")
+            assertEquals(first.name,app.store.get(record.id)!!.bill.category)
+            click(banner,"result-category-trigger");app.store.deleteCategory(second)
+            click(banner,"category-option:${second.name}")
+            assertTrue(banner.diagnostics().getBoolean("categoryPanelOpen"))
+            assertEquals(View.VISIBLE,control<View>(banner,"result-category-error").visibility)
+            app.store.addCategory(second);click(banner,"category-option:${second.name}")
+            assertEquals(second.name,app.store.get(record.id)!!.bill.category)
+            click(banner,"result-category-trigger")
+            val stale=control<View>(banner,"category-option:${first.name}")
+            instrument.runOnMainSync {banner.show("正在识别…",loading=true);stale.performClick()}
+            instrument.waitForIdleSync();assertEquals(second.name,app.store.get(record.id)!!.bill.category)
+            show(banner,app.store.get(record.id)!!)
+            instrument.runOnMainSync {stale.performClick()}
+            assertEquals(second.name,app.store.get(record.id)!!.bill.category)
+            click(banner,"result-category-trigger");assertTrue(app.store.softDelete(record.id))
+            click(banner,"category-option:${first.name}")
+            assertFalse(banner.diagnostics().getBoolean("attached"));assertNull(app.store.get(record.id))
+            assertTrue(app.store.undoDelete(record.id));assertEquals(second.name,app.store.get(record.id)!!.bill.category)
+        } finally {app.store.deleteCategories(listOf(first,second,income))}
+    }
+
+    @Test fun categorySearchKeepsChoicesReachableAboveTheKeyboard()=withResult {banner,record,automation ->
+        val choices=(1..24).map {CustomCategory("合成搜索分类/第${it}项",Direction.EXPENSE)}
+        choices.forEach {app.store.addCategory(it)}
+        try {
+            click(banner,"result-category-trigger")
+            instrument.runOnMainSync {
+                val search=control<EditText>(banner,"result-category-search")
+                search.requestFocus();search.setText("合成搜索分类")
+                app.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(search,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            }
+            await {root(banner).rootWindowInsets?.isVisible(WindowInsets.Type.ime())==true && keyboardBounds(automation)?.isEmpty==false}
+            instrument.waitForIdleSync()
+            instrument.runOnMainSync {
+                control<ScrollView>(banner,"result-scroll").let {it.scrollTo(0,it.getChildAt(0).height)}
+                control<ScrollView>(banner,"result-category-scroll").scrollTo(0,0)
+                val outside=MotionEvent.obtain(0,SystemClock.uptimeMillis(),MotionEvent.ACTION_OUTSIDE,-10f,-10f,0)
+                try {root(banner).dispatchTouchEvent(outside)} finally {outside.recycle()}
+            }
+            instrument.waitForIdleSync()
+            val keyboard=requireNotNull(keyboardBounds(automation))
+            val visible=Rect()
+            instrument.runOnMainSync {
+                val choice=control<View>(banner,"category-option:${choices.first().name}")
+                val local=Rect();val location=IntArray(2)
+                assertTrue("A category must remain tappable while searching",choice.getLocalVisibleRect(local))
+                choice.getLocationOnScreen(location)
+                visible.set(location[0]+local.left,location[1]+local.top,location[0]+local.right,location[1]+local.bottom)
+                assertTrue(visible.height()>=minOf(choice.height,(44*app.resources.displayMetrics.density).toInt()))
+                assertTrue("The selection must stay above the keyboard",visible.bottom<=keyboard.top)
+                assertTrue(banner.diagnostics().getBoolean("categoryPanelOpen"))
+            }
+            capture(automation,"result-category-keyboard-${app.resources.configuration.fontScale}.png")
+            val downTime=SystemClock.uptimeMillis()
+            for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)) {
+                val touch=MotionEvent.obtain(downTime,SystemClock.uptimeMillis(),action,visible.exactCenterX(),visible.exactCenterY(),0).apply {source=android.view.InputDevice.SOURCE_TOUCHSCREEN}
+                try {assertTrue(automation.injectInputEvent(touch,true))} finally {touch.recycle()}
+            }
+            await {!banner.diagnostics().getBoolean("categoryPanelOpen")}
+            assertEquals(choices.first().name,app.store.get(record.id)!!.bill.category)
+        } finally {app.store.deleteCategories(choices)}
     }
 
     @Test fun retiredAndDeletedResultsCannotSaveStaleDrafts()=withResult {banner,record,_ ->

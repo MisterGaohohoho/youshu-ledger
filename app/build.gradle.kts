@@ -58,8 +58,8 @@ android {
         applicationId = "net.ankio.ledger"
         minSdk = 30
         targetSdk = 36
-        versionCode = 132
-        versionName = "0.5.124-youshu.1"
+        versionCode = 133
+        versionName = "0.5.125-youshu.1"
         val updateBase = providers.environmentVariable("YOUSHU_UPDATE_BASE_URL").orNull?.takeIf { it.isNotBlank() } ?: "https://updates.invalid"
         require(Regex("https://[a-z0-9.-]+").matches(updateBase))
         buildConfigField("String", "UPDATE_BASE_URL", "\"$updateBase\"")
