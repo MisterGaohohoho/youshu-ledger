@@ -162,7 +162,7 @@ class RecognitionBanner(private val service:Context) {
                 // Insets on a wrap-content overlay only describe its overlap with the IME.
                 // The display's full inset keeps the scroll area above the keyboard as it shrinks.
                 val next=windows.currentWindowMetrics.windowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
-                if(next!=imeHeight) {imeHeight=next;scroll.requestLayout()}
+                if(next!=imeHeight) {imeHeight=next;categoryPanel.onKeyboardVisibilityChanged(next>0);scroll.requestLayout()}
                 insets
             }
         }

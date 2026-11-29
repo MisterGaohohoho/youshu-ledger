@@ -22,6 +22,8 @@ internal class ResultCategoryPanel(private val context:Context) {
     private var host:LinearLayout?=null
     private var panel:LinearLayout?=null
     private var search:EditText?=null
+    private var caption:View?=null
+    private var summary:List<Pair<View,Int>> = emptyList()
     private var onClose:(()->Unit)?=null
     private var session=0
     val showing get()=panel!=null
@@ -53,7 +55,14 @@ internal class ResultCategoryPanel(private val context:Context) {
                     .sumOf {it.measuredHeight+((it.layoutParams as? ViewGroup.MarginLayoutParams)?.let {p->p.topMargin+p.bottomMargin}?:0)}
                 val fixed=card.paddingTop+card.paddingBottom+siblings+measuredHeight-list.measuredHeight+
                     ((target.layoutParams as? ViewGroup.MarginLayoutParams)?.let {it.topMargin+it.bottomMargin}?:0)
-                val maximum=(available-fixed).coerceIn(colors.dp(48),colors.dp(246))
+                // Reserve the section label and a complete first option, including
+                // scaled text and margins. A 48dp viewport only fits the label.
+                val firstChoice=(0 until minOf(2,choices.childCount)).sumOf {index->
+                    val child=choices.getChildAt(index)
+                    child.measuredHeight+((child.layoutParams as? ViewGroup.MarginLayoutParams)?.let {it.topMargin+it.bottomMargin}?:0)
+                }
+                val minimum=firstChoice.coerceIn(colors.dp(48),colors.dp(246))
+                val maximum=(available-fixed).coerceIn(minimum,colors.dp(246))
                 val height=choices.measuredHeight.coerceAtLeast(colors.dp(48)).coerceAtMost(maximum)
                 if(list.layoutParams.height!=height) {
                     list.layoutParams.height=height
@@ -86,7 +95,8 @@ internal class ResultCategoryPanel(private val context:Context) {
         }
         root.addView(error,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=colors.dp(4)})
         root.addView(list,LinearLayout.LayoutParams(-1,colors.dp(246)))
-        root.addView(colors.text("点选即保存到当前账单",11).apply {setTextColor(colors.secondary);gravity=Gravity.CENTER},
+        val hint=colors.text("点选即保存到当前账单",11).apply {setTextColor(colors.secondary);gravity=Gravity.CENTER}
+        root.addView(hint,
             LinearLayout.LayoutParams(-1,-2).apply {topMargin=colors.dp(8)})
 
         val system=BillCategories.names(direction)
@@ -151,10 +161,19 @@ internal class ResultCategoryPanel(private val context:Context) {
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
             override fun afterTextChanged(value:Editable?){if(session==token && panel===root)render(value?.toString().orEmpty())}
         })
-        host=target;panel=root;search=input;onClose=closed
+        host=target;panel=root;search=input;caption=hint;onClose=closed
+        summary=listOf("result-amount","result-merchant").mapNotNull {tag->card.findViewWithTag<View>(tag)?.let {it to it.visibility}}
         target.addView(root,LinearLayout.LayoutParams(-1,-2));target.visibility=View.VISIBLE
+        onKeyboardVisibilityChanged(keyboardVisible)
         render("");root.requestFocus()
         return true
+    }
+
+    fun onKeyboardVisibilityChanged(visible:Boolean) {
+        if(!showing)return
+        // Searching takes priority over the bill summary on a short viewport.
+        summary.forEach {(view,previous)->view.visibility=if(visible)View.GONE else previous}
+        caption?.visibility=if(visible)View.GONE else View.VISIBLE
     }
 
     fun hideKeyboard() {
@@ -165,6 +184,7 @@ internal class ResultCategoryPanel(private val context:Context) {
     fun close(notify:Boolean=true) {
         ++session
         val callback=onClose;onClose=null
+        onKeyboardVisibilityChanged(false);summary=emptyList();caption=null
         hideKeyboard();search=null;panel=null
         host?.apply {removeAllViews();visibility=View.GONE};host=null
         if(notify)callback?.invoke()

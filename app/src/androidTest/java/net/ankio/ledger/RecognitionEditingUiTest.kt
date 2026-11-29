@@ -242,8 +242,14 @@ class RecognitionEditingUiTest {
                 assertTrue("A category must remain tappable while searching",choice.getLocalVisibleRect(local))
                 choice.getLocationOnScreen(location)
                 visible.set(location[0]+local.left,location[1]+local.top,location[0]+local.right,location[1]+local.bottom)
-                assertTrue(visible.height()>=minOf(choice.height,(44*app.resources.displayMetrics.density).toInt()))
+                assertTrue("A complete touch target must be visible: $visible",visible.height()>=minOf(choice.height,(44*app.resources.displayMetrics.density).toInt()))
                 assertTrue("The selection must stay above the keyboard",visible.bottom<=keyboard.top)
+                for(tag in listOf("result-category-search","result-category-back")) {
+                    val control=control<View>(banner,tag)
+                    val bounds=Rect()
+                    assertTrue("$tag must remain visible",control.getLocalVisibleRect(bounds))
+                    assertEquals("$tag must not be clipped",control.height,bounds.height())
+                }
                 assertTrue(banner.diagnostics().getBoolean("categoryPanelOpen"))
             }
             capture(automation,"result-category-keyboard-${app.resources.configuration.fontScale}.png")
@@ -254,6 +260,8 @@ class RecognitionEditingUiTest {
             }
             await {!banner.diagnostics().getBoolean("categoryPanelOpen")}
             assertEquals(choices.first().name,app.store.get(record.id)!!.bill.category)
+            assertEquals(View.VISIBLE,control<View>(banner,"result-amount").visibility)
+            assertEquals(View.VISIBLE,control<View>(banner,"result-merchant").visibility)
         } finally {app.store.deleteCategories(choices)}
     }
 
