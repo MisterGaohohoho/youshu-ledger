@@ -81,7 +81,11 @@ async function checkCategorySorting(page,width){
  assert.equal(await page.evaluate(()=>categoryOrders.length),1);
  await page.evaluate(()=>{closeSheet(false);$('manage-category').click()});
  assert.deepEqual(await domOrder(),moved,'Reopening must use the persisted order');
- await handle().focus();await page.keyboard.press('ArrowDown');
+ // A reopened sheet is hidden until its first rendering frame; focus() does
+ // not wait for visibility and would otherwise send the key to the document.
+ await handle().waitFor({state:'visible'});await handle().focus();
+ assert.equal(await handle().evaluate(e=>document.activeElement===e),true,'Keyboard ordering must target the visible handle');
+ await page.keyboard.press('ArrowDown');
  const keyboard=await domOrder();assert.equal(keyboard[1],moved[0]);
  const calls=await page.evaluate(()=>categoryOrders.length);
  await page.evaluate(()=>failCategoryOrder=true);await page.keyboard.press('ArrowUp');
