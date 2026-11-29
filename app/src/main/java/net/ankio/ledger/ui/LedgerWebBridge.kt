@@ -680,6 +680,25 @@ class LedgerWebBridge(private val activity: MainActivity) {
         failure("分类删除失败，请重试").toString()
     }
 
+    @JavascriptInterface
+    fun deleteCategories(names: String, direction: String): String = try {
+        checkInput(names.length <= 1_048_576, "分类选择过多，请分批操作")
+        val input = JSONArray(names)
+        checkInput(input.length() in 1..10_000, "请选择 1 至 10000 个分类")
+        val categories = (0 until input.length()).map { index ->
+            val name = input.get(index)
+            checkInput(name is String, "分类名称无效")
+            categoryInput(name as String, direction)
+        }
+        val deleted = app.store.deleteCategories(categories)
+        if (deleted > 0) app.changed()
+        JSONObject().put("ok", true).put("deleted", deleted).toString()
+    } catch (error: InvalidInput) {
+        failure(error.message ?: "分类数据无效").toString()
+    } catch (_: Exception) {
+        failure("分类删除失败，请重试").toString()
+    }
+
     private fun categoryInput(name: String, direction: String): CustomCategory {
         checkInput(name.length <= 40 && name.isNotBlank(), "分类名称需为 1 至 40 个字符")
         val parsed = when (direction) {

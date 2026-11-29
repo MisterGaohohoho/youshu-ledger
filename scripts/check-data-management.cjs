@@ -11,8 +11,12 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    window.mockBatch={uid,fileName:'合成微信账单 <img src=x onerror=alert(1)>.xlsx',source:'微信',importedAt:now,from:now-86400000,through:now,created:251,review:1,updated:2,duplicates:8,invalid:0,remaining:251};
    window.storageState={bytes:550*1048576,maxBytes:500*1048576,protectedBytes:0,count:251};
    window.previewCalls=[];window.deletion=null;window.failStorage=false;
+   window.mockCategories={expense:['保留分类','同名分类','<img src=x onerror=alert(1)>',...Array.from({length:27},(_,i)=>`自定义分类${i+1}／这是用于检查长名称换行的分类`)],income:['同名分类','收入保留分类']};
+   window.categoryDeletes=[];window.failCategoryDelete=false;
    window.LedgerNative={
-    unifiedSnapshot(){return JSON.stringify({ok:true,records:[],channels:{ocr:{enabled:false}},accounts:[],automatic:{applications:[]},pendingDeletion:deletion,screenshotStorage:storageState,ledgerView:{hasMore:false,summary:{}}})},
+    unifiedSnapshot(){return JSON.stringify({ok:true,records:[],channels:{ocr:{enabled:false}},accounts:[],customCategories:mockCategories,automatic:{applications:[]},pendingDeletion:deletion,screenshotStorage:storageState,ledgerView:{hasMore:false,summary:{}}})},
+    addCategory(name,type){if(!mockCategories[type].includes(name))mockCategories[type].push(name);return '{"ok":true}'},
+    deleteCategories(json,type){if(failCategoryDelete){failCategoryDelete=false;return '{"ok":false,"error":"合成删除失败，请重试"}'}const names=JSON.parse(json),before=mockCategories[type].length;categoryDeletes.push({names,type});mockCategories[type]=mockCategories[type].filter(name=>!names.includes(name));return JSON.stringify({ok:true,deleted:before-mockCategories[type].length})},
     importHistory(offset){return JSON.stringify({ok:true,items:offset?[]:[mockBatch],hasMore:false})},
     importBatchDetail(id,offset){return JSON.stringify({ok:true,batch:mockBatch,hasMore:offset+100<mockBatch.remaining,rows:Array.from({length:Math.min(100,mockBatch.remaining-offset)},(_,i)=>({id:offset+i+1,merchant:'合成长名称商户 '+i,at:now,amount:100,direction:'EXPENSE',state:i===0?'REVIEW':'POSTED'}))})},
     previewBatchDelete(request){previewCalls.push(JSON.parse(request));return JSON.stringify({ok:true,token:'batch-plan',batch:mockBatch,count:251,income:0,expense:25100,reviewCount:1,editedCount:2})},
@@ -49,7 +53,86 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   await page.evaluate(()=>{closeSheet();DataManagement.history()});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   if(process.env.UI_SCREENSHOTS)await page.screenshot({path:path.join(process.env.UI_SCREENSHOTS,`imports-${width}.png`)});
-  assert.deepEqual(errors,[]);console.log(`PASS ${width}: import history, pagination, confirm/cancel/undo, escaped filenames, capacity validation/preview/persistence, stale plan, large text`);
+  await checkCategories(page,width);
+  assert.deepEqual(errors,[]);console.log(`PASS ${width}: import history, storage management and bulk categories with confirmation, failures, direction isolation, scroll reachability and large text`);
   await page.close();
  }}finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+async function checkCategories(page,width){
+ await page.evaluate(()=>{closeSheet(false);LedgerUI.event('fontScale',1);beginManual();manualCategory='同名分类';drawCategories();$('manual-amount').value='12.34';$('manual-note').value='保留输入';$('manage-category').click()});
+ assert.equal(await page.locator('#custom-category-list .sheet-row').count(),30);
+ assert.equal(await page.locator('#custom-category-list img').count(),0);
+ await page.locator('#new-category-name').fill('未提交分类');
+ await page.locator('#category-batch-toggle').click();
+ assert.equal(await page.locator('#category-create-form').isVisible(),false);
+ assert.equal(await page.locator('#category-delete-selected').isDisabled(),true);
+ await page.locator('[data-category-select]').nth(1).check();
+ assert.equal(await page.locator('#category-selection-count').textContent(),'已选 1 个');
+ await page.locator('#category-batch-toggle').click();
+ assert.equal(await page.locator('#new-category-name').inputValue(),'未提交分类');
+ await page.locator('#category-batch-toggle').click();
+ assert.equal(await page.locator('#category-delete-selected').isDisabled(),true,'Exiting bulk mode clears selection');
+ await page.locator('#category-select-all').click();
+ assert.equal(await page.locator('#category-selection-count').textContent(),'已选 30 个');
+ await page.locator('#category-select-all').click();
+ assert.equal(await page.locator('#category-delete-selected').isDisabled(),true);
+ await page.locator('#category-select-all').click();
+ await page.locator('[data-category-select]').first().uncheck();
+ assert.equal(await page.locator('#category-selection-count').textContent(),'已选 29 个');
+ await page.locator('[data-category-select]').last().scrollIntoViewIfNeeded();
+ await assertCategoryLayout(page,width);
+ if(process.env.UI_SCREENSHOTS)await page.screenshot({path:path.join(process.env.UI_SCREENSHOTS,`categories-${width}.png`)});
+ await page.locator('#category-delete-selected').click();
+ assert.equal(await page.locator('#sheet-title').textContent(),'删除 29 个支出分类？');
+ assert.match(await page.locator('#sheet-content').textContent(),/历史账单保留原分类/);
+ assert.equal(await page.locator('#sheet-content img').count(),0);
+ await page.locator('#category-delete-cancel').click();
+ assert.equal(await page.locator('[data-category-select]:checked').count(),29);
+ assert.equal(await page.evaluate(()=>categoryDeletes.length),0);
+ await page.evaluate(()=>LedgerUI.event('fontScale',1.5));
+ await assertCategoryLayout(page,width);
+ if(process.env.UI_SCREENSHOTS)await page.screenshot({path:path.join(process.env.UI_SCREENSHOTS,`categories-large-${width}.png`)});
+ await page.evaluate(()=>failCategoryDelete=true);
+ await page.locator('#category-delete-selected').click();await page.locator('#category-delete-confirm').click();
+ assert.equal(await page.evaluate(()=>mockCategories.expense.length),30,'Failed deletion keeps the whole selection intact');
+ assert.equal(await page.locator('#category-delete-confirm').isEnabled(),true);
+ await page.locator('#category-delete-confirm').click();
+ assert.deepEqual(await page.evaluate(()=>mockCategories.expense),['保留分类']);
+ assert.deepEqual(await page.evaluate(()=>mockCategories.income),['同名分类','收入保留分类']);
+ assert.equal(await page.evaluate(()=>manualCategory),'餐饮');
+ assert.equal(await page.locator('#manual-amount').inputValue(),'12.34');
+ assert.equal(await page.locator('#manual-note').inputValue(),'保留输入');
+ await page.locator('[data-remove-category]').click();
+ await page.locator('#category-delete-cancel').click();assert.equal(await page.evaluate(()=>mockCategories.expense.length),1);
+ await page.locator('[data-remove-category]').click();await page.locator('#category-delete-confirm').click();
+ assert.equal(await page.locator('#category-batch-toggle').isDisabled(),true);assert.match(await page.locator('.category-manager-empty').textContent(),/暂无自定义分类/);
+ await page.locator('#new-category-name').fill('新增分类');await page.locator('#save-category').click();
+ await page.waitForFunction(()=>!document.getElementById('sheet').open);
+ assert.deepEqual(await page.evaluate(()=>mockCategories.expense),['新增分类']);
+ assert.equal(await page.evaluate(()=>manualCategory),'新增分类');
+ await page.evaluate(()=>{$('manual-type').querySelector('[data-type="income"]').click();$('manage-category').click()});
+ await page.locator('#category-batch-toggle').click();
+ assert.equal(await page.locator('#category-delete-selected').isDisabled(),true);
+ await page.locator('#category-select-all').click();await page.locator('#category-delete-selected').click();
+ assert.equal(await page.locator('#sheet-title').textContent(),'删除 2 个收入分类？');
+ await page.locator('#category-delete-confirm').click();
+ assert.deepEqual(await page.evaluate(()=>mockCategories.expense),['新增分类']);
+ assert.deepEqual(await page.evaluate(()=>mockCategories.income),[]);
+ await page.evaluate(()=>{closeSheet(false);$('manage-category').click()});
+ assert.equal(await page.locator('#category-batch-toggle').isDisabled(),true);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.evaluate(()=>{closeSheet(false);showSheet('其他面板','<p>正常内容</p>')});
+ assert.equal(await page.locator('#sheet').evaluate(e=>e.classList.contains('category-manager-sheet')),false);
+}
+
+async function assertCategoryLayout(page,width){
+ const layout=await page.evaluate(()=>{
+  const box=id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:r.height}};
+  const list=document.getElementById('custom-category-list');
+  return {sheet:box('sheet'),list:box('custom-category-list'),button:box('category-delete-selected'),all:box('category-select-all'),height:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth,scrolls:list.scrollHeight>list.clientHeight};
+ });
+ assert.equal(layout.overflow,false);assert.equal(layout.scrolls,true);
+ assert(layout.list.height>80,'The list must remain scrollable');
+ for(const box of [layout.button,layout.all])assert(box.left>=0&&box.right<=width&&box.top>=layout.sheet.top&&box.bottom<=layout.height&&box.height>=44,'Selection actions must remain reachable');
+}

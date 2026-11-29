@@ -7,6 +7,7 @@ import net.ankio.ledger.core.Capture
 import net.ankio.ledger.core.Direction
 import net.ankio.ledger.core.ParsedBill
 import net.ankio.ledger.core.Source
+import net.ankio.ledger.data.CustomCategory
 import net.ankio.ledger.data.LedgerRecord
 import net.ankio.ledger.ui.MainActivity
 import org.json.JSONObject
@@ -106,6 +107,53 @@ class ReferenceV2UiTest {
                 web.run("LedgerNative.deleteCategory(${quote(category)},'expense')")
                 cleanupRecords(prefix)
             }
+        }
+    }
+
+    @Test fun bulkCategoryManagementConfirmsSelectionAndPreservesOtherDirection() {
+        val prefix = "批量" + UUID.randomUUID().toString().take(8)
+        val first = CustomCategory(prefix + "一", Direction.EXPENSE)
+        val second = CustomCategory(prefix + "二", Direction.EXPENSE)
+        val income = first.copy(direction = Direction.INCOME)
+        val categories = listOf(first, second, income) + (1..24).map {
+            CustomCategory(prefix + "长分类名称用于检查换行" + it, Direction.EXPENSE)
+        }
+        categories.forEach { app.store.addCategory(it) }
+        val bill = seed(prefix, first.name, 321, Direction.EXPENSE, System.currentTimeMillis())
+        app.changed()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                val web = WebUiProbe(scenario)
+                web.ready()
+                web.run("go('manual');document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#manage-category').click();document.querySelector('#category-batch-toggle').click()")
+                web.await("document.querySelector('#category-delete-selected').disabled")
+                web.await("(()=>{const list=document.querySelector('#custom-category-list'),button=document.querySelector('#category-delete-selected'),all=document.querySelector('#category-select-all');return list.scrollHeight>list.clientHeight && list.clientHeight>80 && [button,all].every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&r.height>=44}) && document.documentElement.scrollWidth<=innerWidth})()")
+                for (name in listOf(first.name, second.name)) {
+                    web.run("Array.from(document.querySelectorAll('[data-category-select]')).find(e=>e.dataset.categorySelect===${quote(name)}).click()")
+                }
+                web.await("document.querySelector('#category-selection-count').textContent==='已选 2 个'")
+                web.run("document.querySelector('#category-delete-selected').click()")
+                web.await("document.querySelector('#sheet-title').textContent==='删除 2 个支出分类？'")
+                web.run("document.querySelector('#category-delete-cancel').click()")
+                web.await("document.querySelectorAll('[data-category-select]:checked').length===2")
+                assertTrue(app.store.customCategories().containsAll(categories))
+                // A malformed element must not partially delete the valid category before it.
+                val malformed = org.json.JSONArray().put(first.name).put(7).toString()
+                val rejected = JSONObject(web.text("LedgerNative.deleteCategories(${quote(malformed)},'expense')"))
+                assertFalse(rejected.getBoolean("ok"))
+                assertTrue(app.store.customCategories().containsAll(categories))
+                web.run("document.querySelector('#category-delete-selected').click();document.querySelector('#category-delete-confirm').click()")
+                web.await("!JSON.parse(LedgerNative.snapshot()).customCategories.expense.includes(${quote(first.name)}) && !JSON.parse(LedgerNative.snapshot()).customCategories.expense.includes(${quote(second.name)})")
+                assertTrue(app.store.customCategories().contains(income))
+                assertEquals(bill, app.store.get(bill.id))
+                scenario.recreate()
+                web.ready()
+                web.await("!JSON.parse(LedgerNative.snapshot()).customCategories.expense.includes(${quote(first.name)}) && JSON.parse(LedgerNative.snapshot()).customCategories.income.includes(${quote(first.name)})")
+            }
+        } finally {
+            app.store.deleteCategories(categories)
+            app.store.delete(bill.id)
+            app.changed()
         }
     }
 

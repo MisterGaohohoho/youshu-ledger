@@ -1,8 +1,7 @@
-## 0.5.123-youshu.1
+## 0.5.124-youshu.1
 
-- Tap a recognized merchant name to edit the current bill's display name.
-- Add or edit a note directly in the recognition result, with save and cancel actions and a paused timeout while editing.
-- Hide home summary and budget amounts with the same four-asterisk mask as the Assets page. The setting is shared across summary modes and remembered after restarting the app.
-- Improve result layouts for small screens, large text and the on-screen keyboard.
+- Manage custom income and expense categories in bulk with multiple selection, select all, and clear selection.
+- Confirm the selected categories before deleting them. Historical bills and account balances keep their existing values.
+- Keep selection controls visible while scrolling long category lists, including on small screens and with larger text.
 
 Install through the in-app version update page. The Android system handles installation confirmation.
