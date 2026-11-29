@@ -71,7 +71,7 @@ class NativeV2DataTest {
             db.version = 1
         }
         assertEquals(listOf(original), store.all())
-        assertEquals(18,store.readableDatabase.version)
+        assertEquals(19,store.readableDatabase.version)
         assertTrue(store.accounts().isEmpty())
         assertTrue(store.customCategories().isEmpty())
         store.readableDatabase.rawQuery("SELECT received_at FROM capture_events WHERE event_key = ?",
@@ -103,7 +103,7 @@ class NativeV2DataTest {
         assertEquals(bill, store.get(bill.id))
         assertEquals(account, store.getAccount(account.id))
         assertEquals(listOf(category), store.customCategories())
-        assertEquals(18,store.readableDatabase.version)
+        assertEquals(19,store.readableDatabase.version)
         assertTrue(store.screenshotIds().isEmpty())
     }
 
@@ -178,6 +178,75 @@ class NativeV2DataTest {
             WHEN OLD.name = '受阻分类' BEGIN SELECT RAISE(ABORT, 'Synthetic category failure'); END""")
         expectFailure { store.deleteCategories(listOf(first, blocked)) }
         assertEquals(setOf(first, blocked), store.customCategories().toSet())
+    }
+
+    @Test fun categoryOrderPersistsAcrossReopenBackupAndLaterAdditions() {
+        val expense=listOf("排序甲","排序乙","排序丙").map {CustomCategory(it,Direction.EXPENSE)}
+        val income=listOf(expense[0].copy(direction=Direction.INCOME),CustomCategory("收入排序",Direction.INCOME))
+        (expense+income).forEach {store.addCategory(it)}
+        store.saveAccount(LedgerAccount(name="排序测试账户",kind="cash",amountCents=10000))
+        val bill=store.saveEdited(record().copy(bill=record().bill.copy(category=expense[0].name)))
+        val accounts=store.accounts()
+        val expected=listOf(expense[2],expense[0],expense[1])+income.reversed()
+        store.reorderCategories(Direction.EXPENSE,expected.filter {it.direction==Direction.EXPENSE}.map {it.name})
+        store.reorderCategories(Direction.INCOME,income.reversed().map {it.name})
+        store.close();store=LedgerStore(context,databaseName)
+        assertEquals(expected,store.customCategories());assertEquals(bill,store.get(bill.id));assertEquals(accounts,store.accounts())
+        val backup=decode(LedgerBackup.encode(store,channels))
+        val restoredName="category-order-restore-${UUID.randomUUID()}.db"
+        try {
+            LedgerStore(context,restoredName).use {restored ->
+                restored.merge(backup.records,backup.accounts,backup.categories)
+                assertEquals(expected,restored.customCategories())
+                restored.reorderCategories(Direction.EXPENSE,expense.map {it.name})
+                restored.merge(backup.records,backup.accounts,backup.categories)
+                assertEquals(expense+income.reversed(),restored.customCategories())
+            }
+        } finally {context.deleteDatabase(restoredName)}
+        assertFalse(store.addCategory(expense[0]))
+        val added=CustomCategory("新分类排最后",Direction.EXPENSE);assertTrue(store.addCategory(added))
+        store.deleteCategory(expense[0]);assertTrue(store.addCategory(expense[0]))
+        assertEquals(listOf(expense[2],expense[1],added,expense[0])+income.reversed(),store.customCategories())
+    }
+
+    @Test fun categoryOrderRejectsStaleSelectionsAndRollsBackPartialUpdates() {
+        val categories=listOf("顺序甲","顺序乙","顺序丙").map {CustomCategory(it,Direction.EXPENSE)}
+        categories.forEach {store.addCategory(it)}
+        val names=categories.map {it.name}
+        for(invalid in listOf(emptyList(),listOf(names[0],names[0],names[2]),names.dropLast(1),names+"未知分类",listOf(" ")))
+            expectFailure {store.reorderCategories(Direction.EXPENSE,invalid)}
+        expectFailure {store.reorderCategories(Direction.INCOME,names)}
+        assertEquals(categories,store.customCategories())
+        val added=CustomCategory("并发新增",Direction.EXPENSE);store.addCategory(added)
+        expectFailure {store.reorderCategories(Direction.EXPENSE,names.reversed())}
+        assertEquals(categories+added,store.customCategories())
+        store.writableDatabase.execSQL("""CREATE TRIGGER reject_category_sort BEFORE UPDATE OF sort_order ON custom_categories
+            WHEN OLD.name = '顺序乙' BEGIN SELECT RAISE(ABORT, 'Synthetic sort failure'); END""")
+        expectFailure {store.reorderCategories(Direction.EXPENSE,(categories+added).reversed().map {it.name})}
+        assertEquals(categories+added,store.customCategories())
+    }
+
+    @Test fun version18CategoryMigrationPreservesExistingOrderAndBills() {
+        val initial=listOf(CustomCategory("先创建",Direction.EXPENSE),CustomCategory("同方向收入",Direction.INCOME),
+            CustomCategory("后创建",Direction.EXPENSE))
+        initial.forEach {store.addCategory(it)}
+        val original=store.saveEdited(record())
+        store.close()
+        context.openOrCreateDatabase(databaseName,Context.MODE_PRIVATE,null).use {db ->
+            db.beginTransaction()
+            try {
+                db.execSQL("CREATE TABLE categories_v18 (name TEXT NOT NULL,direction TEXT NOT NULL CHECK(direction IN ('EXPENSE','INCOME')),PRIMARY KEY(direction,name))")
+                db.execSQL("INSERT INTO categories_v18(name,direction) SELECT name,direction FROM custom_categories ORDER BY rowid")
+                db.execSQL("DROP TABLE custom_categories");db.execSQL("ALTER TABLE categories_v18 RENAME TO custom_categories")
+                db.version=18;db.setTransactionSuccessful()
+            } finally {db.endTransaction()}
+        }
+        store=LedgerStore(context,databaseName)
+        assertEquals(19,store.readableDatabase.version)
+        assertEquals(listOf(initial[0],initial[2],initial[1]),store.customCategories());assertEquals(original,store.get(original.id))
+        store.reorderCategories(Direction.EXPENSE,listOf(initial[2].name,initial[0].name))
+        store.close();store=LedgerStore(context,databaseName)
+        assertEquals(listOf(initial[2],initial[0],initial[1]),store.customCategories());assertEquals(original,store.get(original.id))
     }
 
     @Test fun versionTwoBackupRoundTripsEveryEntityAndRepeatedMergeKeepsLocalEdits() {

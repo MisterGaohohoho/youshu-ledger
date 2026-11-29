@@ -47,9 +47,9 @@ classes=(
   net.ankio.ledger.data.ScreenshotPolicyTest
   net.ankio.ledger.data.LedgerArchiveTest
   net.ankio.ledger.DataManagementUiTest
-  net.ankio.ledger.data.NativeV2DataTest#batchCategoryDeletionKeepsBillsAccountsAndOtherDirectionAcrossReopen
-  net.ankio.ledger.data.NativeV2DataTest#batchCategoryDeletionValidatesWholeSelectionAndRollsBackDatabaseFailures
+  net.ankio.ledger.data.NativeV2DataTest
   net.ankio.ledger.ReferenceV2UiTest#bulkCategoryManagementConfirmsSelectionAndPreservesOtherDirection
+  net.ankio.ledger.ReferenceV2UiTest#categoryDragOrderPersistsInTheBridgeAndManualPicker
   net.ankio.ledger.PlatformImportAccountsUiTest
   net.ankio.ledger.UpdateUiSecurityTest
   net.ankio.ledger.data.ResultMetadataTest
@@ -74,6 +74,6 @@ if [ "$test_status" -eq 0 ]; then
   adb shell wm density 360
   adb shell settings put system font_scale 1.5
   adb shell cmd uimode night yes
-  bash ./gradlew -PledgerAbi=x86_64 -PledgerQa=true '-Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.RecognitionEditingUiTest#keyboardKeepsSaveAndCancelReachable,net.ankio.ledger.ReferenceV2UiTest#bulkCategoryManagementConfirmsSelectionAndPreservesOtherDirection' :app:connectedDebugAndroidTest --stacktrace || test_status=$?
+  bash ./gradlew -PledgerAbi=x86_64 -PledgerQa=true '-Pandroid.testInstrumentationRunnerArguments.class=net.ankio.ledger.RecognitionEditingUiTest#keyboardKeepsSaveAndCancelReachable,net.ankio.ledger.RecognitionEditingUiTest#categorySearchKeepsChoicesReachableAboveTheKeyboard,net.ankio.ledger.ReferenceV2UiTest#bulkCategoryManagementConfirmsSelectionAndPreservesOtherDirection' :app:connectedDebugAndroidTest --stacktrace || test_status=$?
 fi
 exit "$test_status"

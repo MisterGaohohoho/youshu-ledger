@@ -24,7 +24,8 @@ Never replace an already published version with different APK bytes.
 
 The root README is local-only and excluded from Git and public source exports.
 Public release titles and descriptions use English. The signed in-app update
-notes are read separately from `.github/RELEASE_NOTES.md`.
+notes are read from the version-bound `.github/APP_RELEASE_NOTES.json` and published
+independently of the English public Release description.
 
 After publishing stable metadata, `scripts/prune-releases.py` verifies the signed
 channel and the latest release assets, then removes other published Release

@@ -111,7 +111,7 @@ jobs:
         if: env.IS_PRERELEASE == 'false'
         env:
           UPDATE_MANIFEST_PRIVATE_KEY: ${{ secrets.UPDATE_MANIFEST_PRIVATE_KEY }}
-        run: python scripts/publish-update-manifest.py --release-dir release --notes .github/RELEASE_NOTES.md
+        run: python scripts/publish-update-manifest.py --release-dir release --notes .github/APP_RELEASE_NOTES.json
 
       - name: Keep only the current stable release
         if: env.IS_PRERELEASE == 'false'

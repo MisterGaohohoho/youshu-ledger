@@ -1,7 +1,8 @@
-## 0.5.124-youshu.1
+## 0.5.125-youshu.1
 
-- Manage custom income and expense categories in bulk with multiple selection, select all, and clear selection.
-- Confirm the selected categories before deleting them. Historical bills and account balances keep their existing values.
-- Keep selection controls visible while scrolling long category lists, including on small screens and with larger text.
+- Select or search bill categories directly in the recognition result, with a compact category and note layout.
+- Keep category selection open while editing, and adapt long names, larger text, and the keyboard to the available space.
+- Drag custom income and expense categories to reorder them. Preserve the saved order across restarts, pickers, and backup restoration.
+- Use localized in-app update descriptions independently of the public release description.
 
 Install through the in-app version update page. The Android system handles installation confirmation.

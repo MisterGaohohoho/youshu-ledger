@@ -157,6 +157,38 @@ class ReferenceV2UiTest {
         }
     }
 
+    @Test fun categoryDragOrderPersistsInTheBridgeAndManualPicker() {
+        val prefix="排序"+UUID.randomUUID().toString().take(8)
+        val expense=(1..3).map {CustomCategory(prefix+it,Direction.EXPENSE)}
+        val income=expense[0].copy(direction=Direction.INCOME)
+        (expense+income).forEach {app.store.addCategory(it)};app.changed()
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {scenario ->
+                val web=WebUiProbe(scenario);web.ready()
+                web.run("go('manual');document.querySelector('#manual-type [data-type=\"expense\"]').click();document.querySelector('#manage-category').click();document.querySelector('#new-category-name').value='排序草稿'")
+                web.run("""(()=>{
+                    const rows=Array.from(document.querySelectorAll('[data-category-name]')).filter(row=>row.dataset.categoryName.startsWith(${quote(prefix)}));
+                    const handle=rows[0].querySelector('.category-drag-handle'),first=handle.getBoundingClientRect(),last=rows[2].getBoundingClientRect();
+                    const x=first.left+first.width/2,y=first.top+first.height/2;
+                    handle.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:29,button:0,clientX:x,clientY:y}));
+                    window.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerId:29,clientX:x,clientY:last.bottom-2}));
+                    window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:29,clientX:x,clientY:last.bottom-2}));
+                })()""")
+                val expected=listOf(expense[1],expense[2],expense[0])
+                web.await("document.querySelector('#new-category-name').value==='排序草稿'")
+                assertEquals(expected,app.store.customCategories().filter {it.direction==Direction.EXPENSE && it.name.startsWith(prefix)})
+                assertTrue(app.store.customCategories().contains(income))
+                val bad=org.json.JSONArray().put(expense[0].name).put(7).toString()
+                assertFalse(JSONObject(web.text("LedgerNative.reorderCategories(${quote(bad)},'expense')")).getBoolean("ok"))
+                scenario.recreate();web.ready()
+                web.run("go('manual');document.querySelector('#manual-type [data-type=\"expense\"]').click()")
+                web.await("JSON.stringify(Array.from(document.querySelectorAll('#category-grid [data-category]')).map(e=>e.dataset.category).filter(name=>name.startsWith(${quote(prefix)})))===${quote(org.json.JSONArray(expected.map {it.name}).toString())}")
+                web.run("document.querySelector('#manage-category').click();document.querySelector('#category-batch-toggle').click()")
+                web.await("document.querySelectorAll('.category-drag-handle').length===0 && document.querySelectorAll('[data-category-select]').length>=3")
+            }
+        } finally {app.store.deleteCategories(expense+income);app.changed()}
+    }
+
     @Test fun assetsAddEditLiabilityHideAndDeletePersistAcrossRecreation() {
         val prefix = "V2-${UUID.randomUUID()}"
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
